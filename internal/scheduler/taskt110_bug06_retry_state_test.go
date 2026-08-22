@@ -1,0 +1,3 @@
+package scheduler
+import ("testing"; "taskt110-gosched/internal/model"; "taskt110-gosched/internal/store")
+func TestRetryRejectsSuccessfulRunAcrossSchedulerAndRetryPolicy(t *testing.T){s,st,_:=newTestScheduler(t);task:=&model.Task{Name:"retry-state",Kind:model.KindNoop,SpecType:model.SpecOnce,Enabled:true,MaxRetries:2};if err:=s.ScheduleNew(task);err!=nil{t.Fatal(err)};if err:=s.Tick();err!=nil{t.Fatal(err)};tx,_:=st.BeginTx();runs,err:=st.ListRuns(tx,store.RunFilter{TaskID:task.ID});tx.Rollback();if err!=nil{t.Fatal(err)};if len(runs)!=1{t.Fatal(runs)};if err:=s.RetryRunByID(runs[0].ID);err==nil{t.Fatal("successful run was retried")};tx,_=st.BeginTx();if _,err:=st.RetryRun(tx,&runs[0],123);err==nil{tx.Rollback();t.Fatal("store accepted successful run")};tx.Rollback()}
