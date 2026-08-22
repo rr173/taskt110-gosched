@@ -93,6 +93,89 @@ func TestListAndFilters(t *testing.T) {
 	}
 }
 
+// TestBulkPauseByTagCommits verifies the regression at the heart of the
+// bulk-pause bug: the update must actually be committed, the tag-filtered set
+// must be exactly the set that gets paused, and a fresh transaction must read
+// the tasks back as paused. Before the fix the handler rolled back before
+// committing and the tag-match scheme disagreed with the write scheme, so the
+// endpoint returned success while nothing was persisted.
+func TestBulkPauseByTagCommits(t *testing.T) {
+	s := openTest(t)
+	tx, _ := s.BeginTx()
+	a := newTask("a")
+	a.Tags = []string{"ops", "batch"}
+	b := newTask("b")
+	b.Tags = []string{"ops"}
+	c := newTask("c") // no tags — must be left untouched
+	c.Enabled = true
+	untouched := newTask("untouched")
+	untouched.Tags = []string{"ops"}
+	untouched.Paused = true // already paused — must not be double-counted
+	for _, tk := range []*model.Task{a, b, c, untouched} {
+		if err := s.CreateTask(tx, tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("seed commit: %v", err)
+	}
+
+	// Bulk-pause by the "ops" tag inside its own transaction, then commit.
+	tx, _ = s.BeginTx()
+	n, err := s.BulkPauseByTag(tx, "ops", 99)
+	if err != nil {
+		tx.Rollback()
+		t.Fatalf("BulkPauseByTag: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if n != 2 { // a and b were enabled+unpaused+tagged; untouched already paused, c untagged
+		t.Fatalf("paused count=%d, want 2", n)
+	}
+
+	// Re-open a fresh transaction (simulating the subsequent read request) and
+	// confirm the state is durable and the paused set == tag-filtered set.
+	tx, _ = s.BeginTx()
+	defer tx.Rollback()
+	for _, id := range []string{a.ID, b.ID} {
+		got, _ := s.GetTask(tx, id)
+		if got == nil {
+			t.Fatalf("task %s missing", id)
+		}
+		if !got.Paused {
+			t.Fatalf("task %s not paused after bulk pause (updated_at=%d)", id, got.UpdatedAt)
+		}
+		if got.UpdatedAt != 99 {
+			t.Fatalf("task %s updated_at=%d, want 99", id, got.UpdatedAt)
+		}
+	}
+	gotC, _ := s.GetTask(tx, c.ID)
+	if gotC.Paused {
+		t.Fatalf("untagged task %s should not be paused", c.ID)
+	}
+	gotUT, _ := s.GetTask(tx, untouched.ID)
+	if !gotUT.Paused {
+		t.Fatalf("already-paused task %s lost its paused state", untouched.ID)
+	}
+
+	// The active-by-tag set must now be empty (all tagged tasks paused).
+	active, err := s.ListTasks(tx, TaskFilter{Tag: "ops", Status: "active"})
+	if err != nil || len(active) != 0 {
+		t.Fatalf("active ops tasks after bulk pause: %v len=%d", err, len(active))
+	}
+	// And the paused-by-tag set must equal the whole tagged set.
+	pausedByTag, err := s.ListTasks(tx, TaskFilter{Tag: "ops", Status: "paused"})
+	if err != nil || len(pausedByTag) != 3 { // a, b, untouched
+		t.Fatalf("paused ops tasks: %v len=%d", err, len(pausedByTag))
+	}
+	// Tags round-trip as real elements, not a single "a;b" blob.
+	gotA, _ := s.GetTask(tx, a.ID)
+	if len(gotA.Tags) != 2 || gotA.Tags[0] != "ops" || gotA.Tags[1] != "batch" {
+		t.Fatalf("tags round-trip wrong: %#v", gotA.Tags)
+	}
+}
+
 func TestRunLifecycleAndRetry(t *testing.T) {
 	s := openTest(t)
 	tx, _ := s.BeginTx()

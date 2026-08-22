@@ -211,7 +211,11 @@ func (t *Task) ComputeNextCron(from time.Time) (time.Time, error) {
 	return next, nil
 }
 
-// TagsCSV encodes tags as a deduplicated, comma-joined string for storage.
+// TagsCSV encodes tags as a deduplicated, comma-joined string for storage. The
+// comma separator is load-bearing: every tag read/match query (ListTasks tag
+// filter, BulkPauseByTag, TasksByTag) splits and matches on ',', so the write
+// side and the read/match side must agree. Embedding a literal ',' inside a tag
+// would corrupt the split, so ',' is replaced with a space before joining.
 func TagsCSV(tags []string) string {
 	seen := make(map[string]struct{}, len(tags))
 	clean := make([]string, 0, len(tags))
@@ -220,11 +224,12 @@ func TagsCSV(tags []string) string {
 		if tg == "" {
 			continue
 		}
+		tg = strings.ReplaceAll(tg, ",", " ")
 		if _, dup := seen[tg]; dup {
 			continue
 		}
 		seen[tg] = struct{}{}
 		clean = append(clean, tg)
 	}
-	return strings.Join(clean, ";")
+	return strings.Join(clean, ",")
 }

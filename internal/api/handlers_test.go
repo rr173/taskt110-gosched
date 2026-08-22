@@ -136,3 +136,96 @@ func TestHealthAndStats(t *testing.T) {
 		t.Fatalf("stats=%d %s", resp.StatusCode, body)
 	}
 }
+
+// TestBulkPauseByTagReliable reproduces the reported bug: after a successful
+// bulk-pause by tag, re-reading the tasks must show them paused, and the
+// tag-filtered active set must be empty. Before the fix the handler committed
+// after rolling back (so the UPDATE was discarded) and the tag-match scheme
+// disagreed with how tags were written (so even a committed UPDATE matched
+// nothing), leaving tasks runnable despite a 200 response.
+func TestBulkPauseByTagReliable(t *testing.T) {
+	srv, _ := newTestServer(t)
+
+	create := func(name string, tags []string) string {
+		resp, body := doJSON(t, srv, "POST", "/api/v1/tasks", map[string]interface{}{
+			"name":      name,
+			"kind":      "noop",
+			"spec_type": "cron",
+			"cron_expr": "0 0 * * *",
+			"tags":      tags,
+		})
+		if resp.StatusCode != 201 {
+			t.Fatalf("create %s: %d %s", name, resp.StatusCode, body)
+		}
+		var got map[string]interface{}
+		_ = json.Unmarshal(body, &got)
+		return got["id"].(string)
+	}
+	idA := create("a", []string{"ops", "batch"})
+	idB := create("b", []string{"ops"})
+	idC := create("c", []string{"other"}) // different tag — must stay active
+
+	resp, body := doJSON(t, srv, "POST", "/api/v1/tasks/bulk-pause", map[string]interface{}{
+		"tag": "ops",
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("bulk-pause status=%d body=%s", resp.StatusCode, body)
+	}
+	var res struct {
+		Tag    string `json:"tag"`
+		Paused int    `json:"paused"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Tag != "ops" || res.Paused != 2 {
+		t.Fatalf("bulk-pause response=%#v, want tag=ops paused=2", res)
+	}
+
+	// Re-read each task directly; all tagged "ops" must be paused and durable.
+	for _, id := range []string{idA, idB} {
+		resp, body = doJSON(t, srv, "GET", "/api/v1/tasks/"+id, nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("get %s: %d", id, resp.StatusCode)
+		}
+		var tk map[string]interface{}
+		_ = json.Unmarshal(body, &tk)
+		if tk["paused"] != true {
+			t.Fatalf("task %s paused=%v, want true (not persisted)", id, tk["paused"])
+		}
+		// Tags must round-trip as elements, not a single "ops;batch" blob.
+		tags, _ := tk["tags"].([]interface{})
+		if id == idA && (len(tags) != 2 || tags[0] != "ops" || tags[1] != "batch") {
+			t.Fatalf("task %s tags round-trip wrong: %#v", id, tk["tags"])
+		}
+	}
+	resp, body = doJSON(t, srv, "GET", "/api/v1/tasks/"+idC, nil)
+	var c map[string]interface{}
+	_ = json.Unmarshal(body, &c)
+	if c["paused"] == true {
+		t.Fatalf("untagged task c should not be paused")
+	}
+
+	// The tag-filtered active set must be empty (consistency between the
+	// bulk-pause write and the tag filter).
+	resp, body = doJSON(t, srv, "GET", "/api/v1/tasks?tag=ops&status=active", nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("list active-by-tag status=%d", resp.StatusCode)
+	}
+	var active []map[string]interface{}
+	_ = json.Unmarshal(body, &active)
+	if len(active) != 0 {
+		t.Fatalf("expected 0 active ops tasks, got %d: %s", len(active), body)
+	}
+
+	// And the paused-by-tag set must surface exactly the two paused tasks.
+	resp, body = doJSON(t, srv, "GET", "/api/v1/tasks?tag=ops&paused=true", nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("list paused-by-tag status=%d", resp.StatusCode)
+	}
+	var paused []map[string]interface{}
+	_ = json.Unmarshal(body, &paused)
+	if len(paused) != 2 {
+		t.Fatalf("expected 2 paused ops tasks, got %d: %s", len(paused), body)
+	}
+}

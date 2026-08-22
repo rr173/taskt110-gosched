@@ -521,9 +521,12 @@ func (s *Server) handleBulkPause(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "tag is required")
 		return
 	}
-	tx, _ := s.store.BeginTx()
+	tx, err := s.store.BeginTx()
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
 	n, err := s.store.BulkPauseByTag(tx, strings.TrimSpace(body.Tag), time.Now().UnixMilli())
-	tx.Rollback()
 	if err != nil {
 		tx.Rollback()
 		writeError(w, 500, err.Error())

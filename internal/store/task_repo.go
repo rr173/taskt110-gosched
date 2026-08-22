@@ -125,9 +125,10 @@ func (s *Store) ListTasks(tx *sql.Tx, f TaskFilter) ([]model.Task, error) {
 		where = append(where, "enabled=0")
 	}
 	if f.Tag != "" {
-		// tags is a CSV; match as a substring with comma boundaries.
-		where = append(where, "(tags=? OR tags LIKE ? OR tags LIKE ? OR tags LIKE ?)")
-		args = append(args, f.Tag, f.Tag+",%", "%,"+f.Tag, "%,"+f.Tag+",%")
+		// tags is a comma-joined CSV; match the tag as a whole element on any
+		// boundary (sole tag, prefix, suffix, or interior) via sharedTagMatchArgs.
+		where = append(where, "("+sharedTagMatchClause()+")")
+		args = append(args, sharedTagMatchArgs(f.Tag)...)
 	}
 	q := `SELECT ` + taskCols + ` FROM tasks`
 	if len(where) > 0 {
@@ -216,17 +217,33 @@ func (s *Store) SetLastRun(tx *sql.Tx, id string, lastRunAt int64) error {
 }
 
 // BulkPauseByTag pauses every active task carrying the tag. Returns the number
-// of tasks paused.
+// of tasks paused. The tag-match clause mirrors ListTasks' so a task paused here
+// is exactly the set surfaced by GET /api/v1/tasks?tag=…&status=active — the
+// paused set and the tag-filtered set stay in lockstep.
 func (s *Store) BulkPauseByTag(tx *sql.Tx, tag string, updatedAt int64) (int64, error) {
 	res, err := tx.Exec(
-		`UPDATE tasks SET paused=1,updated_at=? WHERE enabled=1 AND paused=0 AND (tags=? OR tags LIKE ? OR tags LIKE ? OR tags LIKE ?)`,
-		updatedAt, tag, tag+",%", "%,"+tag+"x", "%,"+tag+",%",
+		`UPDATE tasks SET paused=1,updated_at=? WHERE enabled=1 AND paused=0 AND (`+sharedTagMatchClause()+`)`,
+		append([]interface{}{updatedAt}, sharedTagMatchArgs(tag)...)...,
 	)
 	if err != nil {
 		return 0, err
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+// sharedTagMatchClause returns the SQL tag-membership predicate (without
+// leading/trailing parens) for a comma-joined tags CSV: it matches when the tag
+// is the only element, or is a prefix/suffix/interior element at a comma
+// boundary. sharedTagMatchArgs returns the matching positional args in the same
+// order. Both callers use the identical clause+args so the write side
+// (BulkPauseByTag) and the read side (ListTasks tag filter) can never drift.
+func sharedTagMatchClause() string {
+	return `tags=? OR tags LIKE ? OR tags LIKE ? OR tags LIKE ?`
+}
+
+func sharedTagMatchArgs(tag string) []interface{} {
+	return []interface{}{tag, tag + ",%", "%," + tag, "%," + tag + ",%"}
 }
 
 func boolToInt(b bool) int {
