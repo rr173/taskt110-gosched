@@ -195,7 +195,26 @@ func (t *Task) Validate() error {
 	return nil
 }
 
+// EngineLocation is the fixed calendar zone used to evaluate cron fields.
+// Anchoring every cron computation to one explicit zone — rather than reading
+// the process's local zone (time.Local, which follows the server's TZ
+// environment) — guarantees the business calendar a given day/month/weekday
+// belongs to is stable across machines and deployments. It is UTC by default;
+// callers may override it (e.g. in tests or for a deployment pinned to a
+// specific business zone) via this exported variable before scheduling starts.
+var EngineLocation = time.UTC
+
+// InEngineZone returns t expressed in the engine's business calendar zone. It
+// preserves the wall-clock instant while exposing day/month/weekday fields for
+// that fixed zone, so cron evaluation is independent of the server's local
+// time regardless of which location the caller supplied `from` in.
+func InEngineZone(t time.Time) time.Time {
+	return t.In(EngineLocation)
+}
+
 // ComputeNextCron returns the next execution time for a cron task after from.
+// It evaluates the expression against the engine's fixed business calendar
+// zone, so the matched day/month/weekday never depends on the server's TZ.
 func (t *Task) ComputeNextCron(from time.Time) (time.Time, error) {
 	if t.SpecType != SpecCron {
 		return time.Time{}, fmt.Errorf("%w: not a cron task", ErrInvalid)
@@ -204,7 +223,7 @@ func (t *Task) ComputeNextCron(from time.Time) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	next := s.Next(from.UTC())
+	next := s.Next(InEngineZone(from))
 	if next.IsZero() {
 		return time.Time{}, fmt.Errorf("%w: no next cron time within limit", ErrInvalid)
 	}

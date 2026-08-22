@@ -501,7 +501,7 @@ func (s *Server) handleNextRuns(w http.ResponseWriter, r *http.Request) {
 		if t.SpecType != model.SpecCron {
 			continue
 		}
-		if n, err := t.ComputeNextCron(time.Now()); err == nil {
+		if n, err := t.ComputeNextCron(model.InEngineZone(time.Now())); err == nil {
 			out = append(out, preview{ID: id, NextRunAt: n.UnixMilli(), NextRunISO: n.Format(time.RFC3339)})
 		}
 		seen[id] = true

@@ -79,6 +79,58 @@ func TestComputeNextCron(t *testing.T) {
 	}
 }
 
+// TestComputeNextCronIgnoresServerLocalZone locks in the business-calendar fix:
+// the same `from` instant, expressed in different zones, must yield the next
+// fire instant anchored to the single engine zone — not to the server's local
+// time, which the previous implementation consulted via time.Local/TZ.
+func TestComputeNextCronIgnoresServerLocalZone(t *testing.T) {
+	// "0 12 * * *" at midnight-UTC engine zone -> next fire is 12:00 UTC the
+	// same day. Express `from` in two different zones; the result must be
+	// identical and equal to the UTC-calendar fire, proving the server's TZ
+	// (reflected in the `from` location here) does not change which day matches.
+	tk := &Task{SpecType: SpecCron, CronExpr: "0 12 * * *"}
+	utcFrom := time.Date(2026, 5, 1, 8, 0, 0, 0, time.UTC)
+	est, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skipf("America/New_York not available: %v", err)
+	}
+	estFrom := utcFrom.In(est)
+
+	nextUTC, err := tk.ComputeNextCron(utcFrom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextEST, err := tk.ComputeNextCron(estFrom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !nextUTC.Equal(nextEST) {
+		t.Fatalf("zone-dependent result: utc=%v est=%v", nextUTC, nextEST)
+	}
+	want := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	if !nextUTC.Equal(want) {
+		t.Fatalf("got %v want %v", nextUTC, want)
+	}
+}
+
+// TestComputeNextCronDayCombination reproduces the headline bug: with both the
+// monthly-date and weekday conditions set, a local date that satisfies only one
+// of them must still fire (OR), not be skipped. The previous code required both.
+func TestComputeNextCronDayCombination(t *testing.T) {
+	// "0 0 13 * 5" at the engine (UTC) calendar: midnight on the 13th OR on
+	// Fridays. From 2026-03-01 (Sunday), the next match is Friday 2026-03-06.
+	tk := &Task{SpecType: SpecCron, CronExpr: "0 0 13 * 5"}
+	from := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	next, err := tk.ComputeNextCron(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 3, 6, 0, 0, 0, 0, time.UTC) // Friday (dow-only match)
+	if !next.Equal(want) {
+		t.Fatalf("got %v want %v (combined day fields not OR'd)", next, want)
+	}
+}
+
 func TestTagsCSV(t *testing.T) {
 	if got := TagsCSV([]string{"  b ", "a", "", "a"}); got != "b,a" {
 		t.Fatalf("got %q", got)

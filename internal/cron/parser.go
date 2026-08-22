@@ -25,11 +25,13 @@ var dowNames = map[string]int{
 
 // Schedule is a parsed cron expression.
 type Schedule struct {
-	minute map[int]bool
-	hour   map[int]bool
-	dom    map[int]bool
-	month  map[int]bool
-	dow    map[int]bool
+	minute   map[int]bool
+	hour     map[int]bool
+	dom      map[int]bool
+	month    map[int]bool
+	dow      map[int]bool
+	domStar  bool // true when the day-of-month field was "*" (unrestricted)
+	dowStar  bool // true when the day-of-week field was "*" (unrestricted)
 }
 
 // Parse parses a 5-field cron string.
@@ -60,6 +62,11 @@ func Parse(expr string) (*Schedule, error) {
 	if err := parseField(fields[4], 0, 6, dowNames, s.dow); err != nil {
 		return nil, fmt.Errorf("cron day-of-week: %w", err)
 	}
+	// Track whether the day fields are the unrestricted "*". A range like
+	// "1-31" fills the same 31 entries but is still a restricted field, so it
+	// must be recorded from the source spec rather than inferred from set size.
+	s.domStar = strings.TrimSpace(fields[2]) == "*"
+	s.dowStar = strings.TrimSpace(fields[4]) == "*"
 	return s, nil
 }
 
@@ -133,21 +140,26 @@ func resolve(tok string, names map[string]int) (int, error) {
 }
 
 // Next returns the next time strictly after `from` that matches the schedule.
-// The returned time is truncated to the minute. It returns a zero time if no
-// match is found within maxYears.
+// The returned time is truncated to the minute and carries the same location as
+// `from`. It returns a zero time if no match is found within maxYears.
+//
+// Calendar fields (day, weekday, month) are read from the time's own location,
+// so callers decide the "business calendar" by passing a time anchored to a
+// fixed zone — this function never consults the server's local time.
+//
+// Day matching follows Vixie cron semantics: when both the day-of-month and
+// day-of-week fields are restricted (neither is "*"), a day matches if EITHER
+// condition holds (logical OR); otherwise both must hold (logical AND).
 func (s *Schedule) Next(from time.Time) time.Time {
 	t := from.Add(time.Minute).Truncate(time.Minute)
 	limit := t.AddDate(maxYears, 0, 0)
+	loc := t.Location()
 	for t.Before(limit) {
 		if !s.month[int(t.Month())] {
 			t = firstOfNextMonth(t)
 			continue
 		}
-		domMatch := s.dom[t.Day()]
-		dowMatch := s.dow[int(t.Weekday())]
-		domAny := len(s.dom) == 31
-		dowAny := len(s.dow) == 7
-		if !domMatch || !dowMatch || domAny || dowAny {
+		if !s.dayMatches(t) {
 			t = nextDay(t)
 			continue
 		}
@@ -156,12 +168,26 @@ func (s *Schedule) Next(from time.Time) time.Time {
 			continue
 		}
 		if !s.minute[t.Minute()] {
-			t = t.Add(time.Minute).Truncate(time.Minute)
+			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, loc).
+				Add(time.Minute)
 			continue
 		}
 		return t
 	}
 	return time.Time{}
+}
+
+// dayMatches reports whether the calendar day of t satisfies the day-of-month
+// and day-of-week fields according to Vixie cron's OR/AND rule:
+//   - both restricted (neither "*"): match if dom OR dow matches;
+//   - otherwise: match if both dom AND dow match.
+func (s *Schedule) dayMatches(t time.Time) bool {
+	domMatch := s.dom[t.Day()]
+	dowMatch := s.dow[int(t.Weekday())]
+	if !s.domStar && !s.dowStar {
+		return domMatch || dowMatch
+	}
+	return domMatch && dowMatch
 }
 
 func firstOfNextMonth(t time.Time) time.Time {

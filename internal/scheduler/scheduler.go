@@ -67,7 +67,7 @@ func (s *Scheduler) ScheduleNew(task *model.Task) error {
 	task.Version = 0
 	switch task.SpecType {
 	case model.SpecCron:
-		n, err := task.ComputeNextCron(now.UTC())
+		n, err := task.ComputeNextCron(model.InEngineZone(now))
 		if err != nil {
 			return err
 		}
@@ -185,7 +185,7 @@ func (s *Scheduler) dispatch(task *model.Task, nowMs int64) error {
 	}
 	next := int64(0)
 	if task.SpecType == model.SpecCron {
-		if n, err := task.ComputeNextCron(s.clock.Now()); err == nil {
+		if n, err := task.ComputeNextCron(model.InEngineZone(s.clock.Now())); err == nil {
 			next = n.UnixMilli()
 		}
 	}
