@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"strings"
 
 	"taskt110-gosched/internal/model"
@@ -119,7 +120,11 @@ func (s *Store) UpdateRunStatus(tx *sql.Tx, id string, status model.RunStatus, s
 // RetryRun creates a new run for the same task with attempt+1 and trigger=retry.
 // The returned run has status pending and zero start/finish times.
 func (s *Store) RetryRun(tx *sql.Tx, orig *model.Run, scheduledAt int64) (*model.Run, error) {
-	if orig.Status != model.RunFailed && orig.Status != model.RunOrphaned {
+	var status string
+	if err := tx.QueryRow(`SELECT status FROM runs WHERE id=?`, orig.ID).Scan(&status); err != nil {
+		return nil, err
+	}
+	if model.RunStatus(status) != model.RunFailed && model.RunStatus(status) != model.RunOrphaned {
 		return nil, fmt.Errorf("run %s is not retryable", orig.ID)
 	}
 	r := &model.Run{
