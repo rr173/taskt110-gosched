@@ -119,6 +119,9 @@ func (s *Store) UpdateRunStatus(tx *sql.Tx, id string, status model.RunStatus, s
 // RetryRun creates a new run for the same task with attempt+1 and trigger=retry.
 // The returned run has status pending and zero start/finish times.
 func (s *Store) RetryRun(tx *sql.Tx, orig *model.Run, scheduledAt int64) (*model.Run, error) {
+	if orig.Status != model.RunFailed && orig.Status != model.RunOrphaned {
+		return nil, fmt.Errorf("run %s is not retryable", orig.ID)
+	}
 	r := &model.Run{
 		ID:          newID("run"),
 		TaskID:      orig.TaskID,
