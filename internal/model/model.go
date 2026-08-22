@@ -117,6 +117,28 @@ type Stats struct {
 	RunsRunning   int `json:"runs_running"`
 }
 
+type SchedulePatch struct {
+	SpecType     SpecType
+	CronExpr     string
+	DelaySeconds int64
+	NextRunAt    int64
+}
+
+func (t *Task) ApplySchedulePatch(p SchedulePatch) {
+	if p.SpecType != "" {
+		t.SpecType = p.SpecType
+	}
+	if p.CronExpr != "" {
+		t.CronExpr = p.CronExpr
+	}
+	if p.DelaySeconds != 0 {
+		t.DelaySeconds = p.DelaySeconds
+	}
+	if p.NextRunAt != 0 {
+		t.NextRunAt = p.NextRunAt
+	}
+}
+
 // Status returns the derived lifecycle status of a task.
 func (t *Task) Status() string {
 	switch {

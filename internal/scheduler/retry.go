@@ -6,6 +6,9 @@ import "taskt110-gosched/internal/model"
 // task's max_retries budget. attempt is 1-based, so a run with attempt N may be
 // retried while N <= max_retries.
 func CanRetry(task *model.Task, run *model.Run) bool {
+	if run.Status != model.RunFailed && run.Status != model.RunOrphaned {
+		return false
+	}
 	return run.Attempt <= task.MaxRetries
 }
 

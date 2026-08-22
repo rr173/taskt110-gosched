@@ -143,11 +143,11 @@ func (s *Schedule) Next(from time.Time) time.Time {
 			t = firstOfNextMonth(t)
 			continue
 		}
-		if !s.dom[t.Day()] {
-			t = nextDay(t)
-			continue
-		}
-		if !s.dow[int(t.Weekday())] {
+		domMatch := s.dom[t.Day()]
+		dowMatch := s.dow[int(t.Weekday())]
+		domAny := len(s.dom) == 31
+		dowAny := len(s.dow) == 7
+		if (!domAny && !dowAny && !domMatch && !dowMatch) || (!domAny && dowAny && !domMatch) || (domAny && !dowAny && !dowMatch) {
 			t = nextDay(t)
 			continue
 		}

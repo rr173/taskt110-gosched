@@ -84,9 +84,9 @@ func (s *Store) ListRuns(tx *sql.Tx, f RunFilter) ([]model.Run, error) {
 	if f.Limit > 0 {
 		q += " LIMIT ?"
 		if f.Offset > 0 {
-			args = append(args, f.Offset)
-			q += " OFFSET ?"
 			args = append(args, f.Limit)
+			q += " OFFSET ?"
+			args = append(args, f.Offset)
 		} else {
 			args = append(args, f.Limit)
 		}
@@ -110,8 +110,8 @@ func (s *Store) ListRuns(tx *sql.Tx, f RunFilter) ([]model.Run, error) {
 // UpdateRunStatus updates the lifecycle fields of a run atomically.
 func (s *Store) UpdateRunStatus(tx *sql.Tx, id string, status model.RunStatus, startedAt, finishedAt int64, output, errMsg string) error {
 	_, err := tx.Exec(
-		`UPDATE runs SET status=?,started_at=?,finished_at=?,output=? WHERE id=?`,
-		string(status), startedAt, finishedAt, output, id,
+		`UPDATE runs SET status=?,started_at=?,finished_at=?,error=?,output=? WHERE id=?`,
+		string(status), startedAt, finishedAt, errMsg, output, id,
 	)
 	return err
 }

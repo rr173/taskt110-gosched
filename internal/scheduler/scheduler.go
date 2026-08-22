@@ -59,6 +59,9 @@ func (s *Scheduler) ScheduleNew(task *model.Task) error {
 	}
 	now := s.clock.Now()
 	nowMs := now.UnixMilli()
+	if task.ID == "" {
+		task.ID = store.NewID("task")
+	}
 	task.CreatedAt = nowMs
 	task.UpdatedAt = nowMs
 	task.Version = 0
@@ -162,6 +165,21 @@ func (s *Scheduler) executeRun(task *model.Task, run *model.Run) error {
 
 // dispatch executes one due scheduled task and advances its schedule.
 func (s *Scheduler) dispatch(task *model.Task, nowMs int64) error {
+	tx, err := s.store.BeginTx()
+	if err != nil {
+		return err
+	}
+	claimed, err := s.store.ClaimDueTask(tx, task.ID, nowMs)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if !claimed {
+		return nil
+	}
 	if err := s.runOnce(task, 1, model.TriggerSchedule, nowMs); err != nil {
 		return err
 	}
@@ -171,7 +189,7 @@ func (s *Scheduler) dispatch(task *model.Task, nowMs int64) error {
 			next = n.UnixMilli()
 		}
 	}
-	tx, err := s.store.BeginTx()
+	tx, err = s.store.BeginTx()
 	if err != nil {
 		return err
 	}
@@ -232,6 +250,12 @@ func (s *Scheduler) Recover() (int, error) {
 			_ = tx.Rollback()
 			return 0, err
 		}
+		day := time.UnixMilli(o.ScheduledAt).UTC().Format("2006-01-02")
+		if err := s.store.RecordRunOutcome(tx, day, model.RunOrphaned); err != nil {
+			_ = tx.Rollback()
+			return 0, err
+		}
+		o.Status = model.RunOrphaned
 		task, err := s.store.GetTask(tx, o.TaskID)
 		if err != nil {
 			_ = tx.Rollback()

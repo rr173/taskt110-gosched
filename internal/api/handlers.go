@@ -185,11 +185,7 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 	if in.Kind != "" {
 		cur.Kind = model.TaskKind(in.Kind)
 	}
-	if in.SpecType != "" {
-		cur.SpecType = model.SpecType(in.SpecType)
-	}
-	cur.CronExpr = in.CronExpr
-	cur.DelaySeconds = in.DelaySeconds
+	cur.ApplySchedulePatch(model.SchedulePatch{SpecType: model.SpecType(in.SpecType), CronExpr: in.CronExpr, DelaySeconds: in.DelaySeconds, NextRunAt: in.NextRunAt})
 	cur.Payload = in.Payload
 	if in.Enabled != nil {
 		cur.Enabled = *in.Enabled
@@ -205,9 +201,6 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.TimeoutSeconds != 0 {
 		cur.TimeoutSeconds = in.TimeoutSeconds
-	}
-	if cur.SpecType == model.SpecOnce && in.NextRunAt != 0 {
-		cur.NextRunAt = in.NextRunAt
 	}
 	cur.UpdatedAt = time.Now().UnixMilli()
 	cur.Version++
@@ -530,12 +523,15 @@ func (s *Server) handleBulkPause(w http.ResponseWriter, r *http.Request) {
 	}
 	tx, _ := s.store.BeginTx()
 	n, err := s.store.BulkPauseByTag(tx, strings.TrimSpace(body.Tag), time.Now().UnixMilli())
-	tx.Rollback()
 	if err != nil {
+		tx.Rollback()
 		writeError(w, 500, err.Error())
 		return
 	}
-	tx.Commit()
+	if err := tx.Commit(); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
 	writeJSON(w, 200, map[string]interface{}{"tag": strings.TrimSpace(body.Tag), "paused": n})
 }
 

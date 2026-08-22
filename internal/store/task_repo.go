@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"strings"
 
 	"taskt110-gosched/internal/model"
@@ -48,6 +49,9 @@ const taskCols = `id,name,kind,spec_type,cron_expr,delay_seconds,payload,enabled
 // CreateTask inserts a task. The caller is responsible for assigning IDs and
 // timestamps.
 func (s *Store) CreateTask(tx *sql.Tx, t *model.Task) error {
+	if t.ID == "" {
+		return fmt.Errorf("task id is required")
+	}
 	_, err := tx.Exec(
 		`INSERT INTO tasks(id,name,kind,spec_type,cron_expr,delay_seconds,payload,enabled,paused,tags,max_retries,timeout_seconds,created_at,updated_at,next_run_at,last_run_at,version)
 		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -196,6 +200,15 @@ func (s *Store) SetNextRun(tx *sql.Tx, id string, nextRunAt, lastRunAt, updatedA
 	return err
 }
 
+func (s *Store) ClaimDueTask(tx *sql.Tx, id string, nowMs int64) (bool, error) {
+	res, err := tx.Exec(`UPDATE tasks SET next_run_at=0 WHERE id=? AND enabled=1 AND paused=0 AND next_run_at>0 AND next_run_at<=?`, id, nowMs)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // SetLastRun updates only last_run_at for a task.
 func (s *Store) SetLastRun(tx *sql.Tx, id string, lastRunAt int64) error {
 	_, err := tx.Exec(`UPDATE tasks SET last_run_at=? WHERE id=?`, lastRunAt, id)
@@ -207,7 +220,7 @@ func (s *Store) SetLastRun(tx *sql.Tx, id string, lastRunAt int64) error {
 func (s *Store) BulkPauseByTag(tx *sql.Tx, tag string, updatedAt int64) (int64, error) {
 	res, err := tx.Exec(
 		`UPDATE tasks SET paused=1,updated_at=? WHERE enabled=1 AND paused=0 AND (tags=? OR tags LIKE ? OR tags LIKE ? OR tags LIKE ?)`,
-		updatedAt, tag, tag+",%", "%,"+tag+"x", "%,"+tag+",%",
+		updatedAt, tag, tag+",%", "%,"+tag, "%,"+tag+",%",
 	)
 	if err != nil {
 		return 0, err
