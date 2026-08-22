@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -125,5 +126,102 @@ func TestTriggerNow(t *testing.T) {
 	tx.Rollback()
 	if len(runs) != 1 || runs[0].TriggeredBy != model.TriggerManual {
 		t.Fatalf("manual run missing: %+v", runs)
+	}
+}
+
+// succeededRun dispatches a once noop task and returns its run id.
+func succeededRun(t *testing.T, s *Scheduler, st *store.Store) string {
+	t.Helper()
+	tk := &model.Task{Name: "ok", Kind: model.KindNoop, SpecType: model.SpecOnce, Enabled: true}
+	if err := s.ScheduleNew(tk); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Tick(); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	tx, _ := st.BeginTx()
+	runs, _ := st.ListRuns(tx, store.RunFilter{TaskID: tk.ID})
+	tx.Rollback()
+	if len(runs) != 1 || runs[0].Status != model.RunSucceeded {
+		t.Fatalf("expected one succeeded run, got %+v", runs)
+	}
+	return runs[0].ID
+}
+
+func TestRetryRunByIDRejectsSucceeded(t *testing.T) {
+	s, st, _ := newTestScheduler(t)
+	runID := succeededRun(t, s, st)
+
+	// A succeeded run must not be retried, even with budget available.
+	err := s.RetryRunByID(runID)
+	if !errors.Is(err, ErrRunNotRetryable) {
+		t.Fatalf("expected ErrRunNotRetryable, got %v", err)
+	}
+
+	// No new attempt should have been created: still a single run.
+	tx, _ := st.BeginTx()
+	runs, _ := st.ListRuns(tx, store.RunFilter{Limit: 100})
+	tx.Rollback()
+	if len(runs) != 1 {
+		t.Fatalf("succeeded run was retried: %d runs exist", len(runs))
+	}
+}
+
+func TestRetryRunByIDAllowsFailedWithBudget(t *testing.T) {
+	s, st, _ := newTestScheduler(t)
+	// A failing task that still has retry budget.
+	tk := &model.Task{Name: "fail", Kind: model.KindFail, SpecType: model.SpecOnce, Enabled: true, MaxRetries: 2}
+	if err := s.ScheduleNew(tk); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Tick(); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	tx, _ := st.BeginTx()
+	runs, _ := st.ListRuns(tx, store.RunFilter{TaskID: tk.ID})
+	tx.Rollback()
+	if len(runs) != 1 || runs[0].Status != model.RunFailed {
+		t.Fatalf("expected one failed run, got %+v", runs)
+	}
+
+	// A failed run with budget remaining may be retried.
+	if err := s.RetryRunByID(runs[0].ID); err != nil {
+		t.Fatalf("RetryRunByID: %v", err)
+	}
+	tx, _ = st.BeginTx()
+	runs, _ = st.ListRuns(tx, store.RunFilter{TaskID: tk.ID})
+	tx.Rollback()
+	var retried bool
+	for _, r := range runs {
+		if r.Attempt == 2 {
+			retried = true
+		}
+	}
+	if !retried {
+		t.Fatalf("retry attempt not created: %+v", runs)
+	}
+}
+
+func TestRetryRunByIDExhaustsBudget(t *testing.T) {
+	s, st, _ := newTestScheduler(t)
+	// No retry budget at all.
+	tk := &model.Task{Name: "fail", Kind: model.KindFail, SpecType: model.SpecOnce, Enabled: true, MaxRetries: 0}
+	if err := s.ScheduleNew(tk); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Tick(); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	tx, _ := st.BeginTx()
+	runs, _ := st.ListRuns(tx, store.RunFilter{TaskID: tk.ID})
+	tx.Rollback()
+	if len(runs) != 1 || runs[0].Status != model.RunFailed {
+		t.Fatalf("expected one failed run, got %+v", runs)
+	}
+
+	// Failed but no budget: rejected with ErrNoRetryBudget, not ErrRunNotRetryable.
+	err := s.RetryRunByID(runs[0].ID)
+	if !errors.Is(err, ErrNoRetryBudget) {
+		t.Fatalf("expected ErrNoRetryBudget, got %v", err)
 	}
 }

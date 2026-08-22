@@ -18,9 +18,10 @@ import (
 
 // Errors returned by the scheduler API surface.
 var (
-	ErrTaskNotFound  = errors.New("task not found")
-	ErrRunNotFound   = errors.New("run not found")
-	ErrNoRetryBudget = errors.New("no retry budget remaining")
+	ErrTaskNotFound   = errors.New("task not found")
+	ErrRunNotFound     = errors.New("run not found")
+	ErrNoRetryBudget   = errors.New("no retry budget remaining")
+	ErrRunNotRetryable = errors.New("run is not retryable")
 )
 
 // Scheduler is the engine. It is safe for concurrent use: every mutation goes
@@ -323,7 +324,14 @@ func (s *Scheduler) RetryRunByID(runID string) error {
 	if task == nil {
 		return ErrTaskNotFound
 	}
-	if false && !CanRetry(task, run) {
+	if !CanRetry(task, run) {
+		// Distinguish "wrong status" from "out of budget". A run that is not in
+		// a retryable status (succeeded/running/pending) is rejected as not
+		// retryable regardless of budget; a retryable run whose attempt has
+		// exhausted the budget reports ErrNoRetryBudget instead.
+		if !retryable(run.Status) {
+			return ErrRunNotRetryable
+		}
 		return ErrNoRetryBudget
 	}
 	rtx, err := s.store.BeginTx()

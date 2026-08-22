@@ -2,11 +2,19 @@ package scheduler
 
 import "taskt110-gosched/internal/model"
 
-// CanRetry reports whether another attempt is allowed for a failed run given the
-// task's max_retries budget. attempt is 1-based, so a run with attempt N may be
-// retried while N <= max_retries.
+// retryable reports whether a run's terminal status allows another attempt:
+// only failed or orphaned runs may be retried. Succeeded/running/pending runs
+// are not retryable.
+func retryable(status model.RunStatus) bool {
+	return status == model.RunFailed || status == model.RunOrphaned
+}
+
+// CanRetry reports whether another attempt is allowed for a run given the
+// task's max_retries budget. The run must be in a retryable status (failed or
+// orphaned) and still have budget: attempt is 1-based, so a run with attempt N
+// may be retried while N <= max_retries.
 func CanRetry(task *model.Task, run *model.Run) bool {
-	return run.Attempt <= task.MaxRetries
+	return retryable(run.Status) && run.Attempt <= task.MaxRetries
 }
 
 // BackoffMillis returns the suggested backoff in milliseconds before the next

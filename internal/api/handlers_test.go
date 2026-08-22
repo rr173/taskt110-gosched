@@ -136,3 +136,47 @@ func TestHealthAndStats(t *testing.T) {
 		t.Fatalf("stats=%d %s", resp.StatusCode, body)
 	}
 }
+
+func TestRetrySucceededRun409(t *testing.T) {
+	srv, st := newTestServer(t)
+	// Create an echo-once task and trigger it so it succeeds.
+	resp, body := doJSON(t, srv, "POST", "/api/v1/tasks", map[string]interface{}{
+		"name":       "echo-ok",
+		"kind":       "echo",
+		"spec_type":  "once",
+		"payload":    "hi",
+		"max_retries": 3,
+	})
+	if resp.StatusCode != 201 {
+		t.Fatalf("create: %d %s", resp.StatusCode, body)
+	}
+	var created map[string]interface{}
+	_ = json.Unmarshal(body, &created)
+	taskID := created["id"].(string)
+
+	resp, _ = doJSON(t, srv, "POST", "/api/v1/tasks/"+taskID+"/trigger", nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("trigger status=%d", resp.StatusCode)
+	}
+	// Grab the succeeded run id.
+	resp, body = doJSON(t, srv, "GET", "/api/v1/tasks/"+taskID+"/runs", nil)
+	var runs []map[string]interface{}
+	_ = json.Unmarshal(body, &runs)
+	if len(runs) != 1 || runs[0]["status"] != "succeeded" {
+		t.Fatalf("expected one succeeded run, got %+v", runs)
+	}
+	runID := runs[0]["id"].(string)
+
+	// Retrying a succeeded run must be rejected with 409 and create no new run.
+	resp, _ = doJSON(t, srv, "POST", "/api/v1/runs/"+runID+"/retry", nil)
+	if resp.StatusCode != 409 {
+		t.Fatalf("expected 409 retrying succeeded run, got %d", resp.StatusCode)
+	}
+
+	tx, _ := st.BeginTx()
+	all, _ := st.ListRuns(tx, store.RunFilter{TaskID: taskID})
+	tx.Rollback()
+	if len(all) != 1 {
+		t.Fatalf("succeeded run was retried: %d runs exist", len(all))
+	}
+}

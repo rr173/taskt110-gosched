@@ -371,7 +371,7 @@ func (s *Server) handleRetryRun(w http.ResponseWriter, r *http.Request) {
 		switch err {
 		case scheduler.ErrRunNotFound, scheduler.ErrTaskNotFound:
 			writeError(w, 404, err.Error())
-		case scheduler.ErrNoRetryBudget:
+		case scheduler.ErrNoRetryBudget, scheduler.ErrRunNotRetryable:
 			writeError(w, 409, err.Error())
 		default:
 			writeError(w, 500, err.Error())

@@ -117,6 +117,25 @@ func TestRunLifecycleAndRetry(t *testing.T) {
 	_ = tx.Commit()
 }
 
+func TestRetryRunRejectsNonRetryableStatus(t *testing.T) {
+	s := openTest(t)
+	tx, _ := s.BeginTx()
+	tk := newTask("ok")
+	if err := s.CreateTask(tx, tk); err != nil {
+		t.Fatal(err)
+	}
+	// A succeeded run is not retryable even with a generous budget.
+	ok := &model.Run{ID: newID("run"), TaskID: tk.ID, TaskName: tk.Name, Attempt: 1, Status: model.RunSucceeded, ScheduledAt: 1}
+	if err := s.CreateRun(tx, ok); err != nil {
+		t.Fatal(err)
+	}
+	tk.MaxRetries = 5
+	if _, err := s.RetryRun(tx, ok, 2); err == nil {
+		t.Fatal("expected error retrying a succeeded run, got nil")
+	}
+	_ = tx.Rollback()
+}
+
 func TestStatsAndTags(t *testing.T) {
 	s := openTest(t)
 	tx, _ := s.BeginTx()

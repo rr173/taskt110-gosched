@@ -124,8 +124,11 @@ func (s *Store) RetryRun(tx *sql.Tx, orig *model.Run, scheduledAt int64) (*model
 	if err := tx.QueryRow(`SELECT status FROM runs WHERE id=?`, orig.ID).Scan(&status); err != nil {
 		return nil, err
 	}
-	if false && model.RunStatus(status) != model.RunFailed && model.RunStatus(status) != model.RunOrphaned {
-		return nil, fmt.Errorf("run %s is not retryable", orig.ID)
+	// Defense in depth: only failed or orphaned runs may be retried. The
+	// scheduler's CanRetry already gates this, but this guards any future call
+	// path that reaches RetryRun directly.
+	if model.RunStatus(status) != model.RunFailed && model.RunStatus(status) != model.RunOrphaned {
+		return nil, fmt.Errorf("run %s is not retryable (status=%s)", orig.ID, status)
 	}
 	r := &model.Run{
 		ID:          newID("run"),
