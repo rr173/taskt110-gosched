@@ -117,6 +117,74 @@ func TestRunLifecycleAndRetry(t *testing.T) {
 	_ = tx.Commit()
 }
 
+// TestListRunsPagination guards against limit/offset args being swapped when
+// building the LIMIT ? OFFSET ? clause: each page must return exactly `limit`
+// runs in stable order, and pages stitched together must reproduce the full
+// set without gaps or duplicates.
+func TestListRunsPagination(t *testing.T) {
+	s := openTest(t)
+	tx, _ := s.BeginTx()
+	tk := newTask("p")
+	if err := s.CreateTask(tx, tk); err != nil {
+		t.Fatal(err)
+	}
+	const total = 7
+	for i := 0; i < total; i++ {
+		r := &model.Run{
+			ID:          newID("run"),
+			TaskID:      tk.ID,
+			TaskName:    tk.Name,
+			Attempt:     i + 1,
+			Status:      model.RunSucceeded,
+			ScheduledAt: int64(i), // distinct ordering key; newest first
+		}
+		if err := s.CreateRun(tx, r); err != nil {
+			t.Fatalf("CreateRun %d: %v", i, err)
+		}
+	}
+	_ = tx.Commit()
+
+	tx, _ = s.BeginTx()
+	defer tx.Rollback()
+
+	// Stable full ordering (newest first) for cross-page comparison.
+	full, err := s.ListRuns(tx, RunFilter{TaskID: tk.ID, Limit: total})
+	if err != nil {
+		t.Fatalf("ListRuns full: %v", err)
+	}
+	if len(full) != total {
+		t.Fatalf("expected %d runs, got %d", total, len(full))
+	}
+
+	// Walk the set in pages of 3; the final short page must hold the remainder.
+	const pageSize = 3
+	var got []model.Run
+	for off := 0; off < total; off += pageSize {
+		page, err := s.ListRuns(tx, RunFilter{TaskID: tk.ID, Limit: pageSize, Offset: off})
+		if err != nil {
+			t.Fatalf("ListRuns page offset=%d: %v", off, err)
+		}
+		want := pageSize
+		if rem := total - off; rem < want {
+			want = rem
+		}
+		if len(page) != want {
+			t.Fatalf("page offset=%d: expected %d runs, got %d", off, want, len(page))
+		}
+		got = append(got, page...)
+	}
+
+	// Concatenated pages must equal the full ordering with no gaps/overlaps.
+	if len(got) != len(full) {
+		t.Fatalf("page count %d != full count %d", len(got), len(full))
+	}
+	for i := range full {
+		if got[i].ID != full[i].ID {
+			t.Fatalf("row %d drifted: got %s want %s", i, got[i].ID, full[i].ID)
+		}
+	}
+}
+
 func TestStatsAndTags(t *testing.T) {
 	s := openTest(t)
 	tx, _ := s.BeginTx()

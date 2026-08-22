@@ -83,13 +83,14 @@ func (s *Store) ListRuns(tx *sql.Tx, f RunFilter) ([]model.Run, error) {
 	}
 	q += " ORDER BY scheduled_at DESC, id DESC"
 	if f.Limit > 0 {
+		// LIMIT precedes OFFSET in SQL, so the args must be appended in that
+		// same order; otherwise limit and offset swap and each page returns
+		// the wrong slice of rows.
 		q += " LIMIT ?"
+		args = append(args, f.Limit)
 		if f.Offset > 0 {
-			args = append(args, f.Offset)
 			q += " OFFSET ?"
-			args = append(args, f.Limit)
-		} else {
-			args = append(args, f.Limit)
+			args = append(args, f.Offset)
 		}
 	}
 	rows, err := tx.Query(q, args...)

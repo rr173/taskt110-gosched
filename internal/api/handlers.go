@@ -315,7 +315,12 @@ func (s *Server) handleTriggerTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListTaskRuns(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	f := store.RunFilter{TaskID: id, Limit: atoiDefault(r.URL.Query().Get("limit"), 50)}
+	q := r.URL.Query()
+	f := store.RunFilter{
+		TaskID: id,
+		Limit:  atoiDefault(q.Get("limit"), 50),
+		Offset: atoiDefault(q.Get("offset"), 0),
+	}
 	tx, _ := s.store.BeginTx()
 	runs, err := s.store.ListRuns(tx, f)
 	tx.Rollback()
