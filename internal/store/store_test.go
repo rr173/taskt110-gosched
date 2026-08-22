@@ -93,6 +93,39 @@ func TestListAndFilters(t *testing.T) {
 	}
 }
 
+func TestCreatePersistsCronAndDelay(t *testing.T) {
+	s := openTest(t)
+	tx, _ := s.BeginTx()
+	cronT := &model.Task{
+		ID: newID("task"), Name: "cron", Kind: model.KindNoop,
+		SpecType: model.SpecCron, CronExpr: "0 0 * * *",
+		NextRunAt: 1787414400000, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := s.CreateTask(tx, cronT); err != nil {
+		t.Fatalf("CreateTask cron: %v", err)
+	}
+	got, _ := s.GetTask(tx, cronT.ID)
+	if got == nil || got.CronExpr != "0 0 * * *" || got.SpecType != model.SpecCron {
+		t.Fatalf("cron spec not persisted: %+v", got)
+	}
+	if got.NextRunAt != cronT.NextRunAt {
+		t.Fatalf("next_run_at not persisted: got %d want %d", got.NextRunAt, cronT.NextRunAt)
+	}
+	delayT := &model.Task{
+		ID: newID("task"), Name: "delay", Kind: model.KindNoop,
+		SpecType: model.SpecDelayed, DelaySeconds: 42,
+		NextRunAt: 1787414400042, CreatedAt: 1, UpdatedAt: 1,
+	}
+	if err := s.CreateTask(tx, delayT); err != nil {
+		t.Fatalf("CreateTask delayed: %v", err)
+	}
+	got2, _ := s.GetTask(tx, delayT.ID)
+	if got2 == nil || got2.DelaySeconds != 42 || got2.SpecType != model.SpecDelayed {
+		t.Fatalf("delay spec not persisted: %+v", got2)
+	}
+	_ = tx.Commit()
+}
+
 func TestRunLifecycleAndRetry(t *testing.T) {
 	s := openTest(t)
 	tx, _ := s.BeginTx()

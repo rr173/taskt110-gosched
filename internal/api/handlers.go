@@ -185,8 +185,17 @@ func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 	if in.Kind != "" {
 		cur.Kind = model.TaskKind(in.Kind)
 	}
-	cur.SpecType = model.SpecOnce
-	cur.Payload = in.Payload
+	if in.Payload != "" {
+		cur.Payload = in.Payload
+	}
+	// Apply submitted scheduling fields; leave the un-submitted ones intact so a
+	// partial edit (e.g. renaming only) preserves cron/delay/next-run semantics.
+	cur.ApplySchedulePatch(model.SchedulePatch{
+		SpecType:     model.SpecType(in.SpecType),
+		CronExpr:     in.CronExpr,
+		DelaySeconds: in.DelaySeconds,
+		NextRunAt:    in.NextRunAt,
+	})
 	if in.Enabled != nil {
 		cur.Enabled = *in.Enabled
 	}

@@ -55,7 +55,7 @@ func (s *Store) CreateTask(tx *sql.Tx, t *model.Task) error {
 	_, err := tx.Exec(
 		`INSERT INTO tasks(id,name,kind,spec_type,cron_expr,delay_seconds,payload,enabled,paused,tags,max_retries,timeout_seconds,created_at,updated_at,next_run_at,last_run_at,version)
 		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.Name, string(t.Kind), string(t.SpecType), "", 0,
+		t.ID, t.Name, string(t.Kind), string(t.SpecType), t.CronExpr, t.DelaySeconds,
 		t.Payload, boolToInt(t.Enabled), boolToInt(t.Paused), model.TagsCSV(t.Tags),
 		t.MaxRetries, t.TimeoutSeconds, t.CreatedAt, t.UpdatedAt, t.NextRunAt,
 		t.LastRunAt, t.Version,

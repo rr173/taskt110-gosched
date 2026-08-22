@@ -136,3 +136,69 @@ func TestHealthAndStats(t *testing.T) {
 		t.Fatalf("stats=%d %s", resp.StatusCode, body)
 	}
 }
+
+// TestUpdateTaskPreservesScheduleFields guards against a partial update (e.g.
+// renaming only) clobbering the existing cron expression, delay, and next-run
+// time. These scheduling fields must survive an edit that does not submit them.
+func TestUpdateTaskPreservesScheduleFields(t *testing.T) {
+	srv, _ := newTestServer(t)
+	// Create a cron task with a real next-run time.
+	resp, body := doJSON(t, srv, "POST", "/api/v1/tasks", map[string]interface{}{
+		"name":      "daily-report",
+		"kind":      "noop",
+		"spec_type": "cron",
+		"cron_expr": "0 0 * * *",
+	})
+	if resp.StatusCode != 201 {
+		t.Fatalf("create status=%d body=%s", resp.StatusCode, body)
+	}
+	var created map[string]interface{}
+	if err := json.Unmarshal(body, &created); err != nil {
+		t.Fatal(err)
+	}
+	id := created["id"].(string)
+	origNextRun := created["next_run_at"].(float64)
+	if origNextRun == 0 {
+		t.Fatal("expected non-zero next_run_at after create")
+	}
+
+	// Rename only: no schedule fields submitted.
+	resp, body = doJSON(t, srv, "PUT", "/api/v1/tasks/"+id, map[string]interface{}{
+		"name": "daily-report-renamed",
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("update status=%d body=%s", resp.StatusCode, body)
+	}
+	var updated map[string]interface{}
+	if err := json.Unmarshal(body, &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated["name"] != "daily-report-renamed" {
+		t.Fatalf("name not updated: %v", updated["name"])
+	}
+	if updated["spec_type"] != "cron" {
+		t.Fatalf("spec_type changed on rename-only edit: %v", updated["spec_type"])
+	}
+	if updated["cron_expr"] != "0 0 * * *" {
+		t.Fatalf("cron_expr cleared on rename-only edit: %v", updated["cron_expr"])
+	}
+	if updated["next_run_at"].(float64) != origNextRun {
+		t.Fatalf("next_run_at changed: got %v want %v", updated["next_run_at"], origNextRun)
+	}
+
+	// Re-read from the store to confirm persistence, not just the response.
+	resp, body = doJSON(t, srv, "GET", "/api/v1/tasks/"+id, nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("get status=%d body=%s", resp.StatusCode, body)
+	}
+	var reloaded map[string]interface{}
+	if err := json.Unmarshal(body, &reloaded); err != nil {
+		t.Fatal(err)
+	}
+	if reloaded["spec_type"] != "cron" || reloaded["cron_expr"] != "0 0 * * *" {
+		t.Fatalf("schedule fields not persisted: %+v", reloaded)
+	}
+	if reloaded["next_run_at"].(float64) != origNextRun {
+		t.Fatalf("next_run_at not persisted: got %v want %v", reloaded["next_run_at"], origNextRun)
+	}
+}

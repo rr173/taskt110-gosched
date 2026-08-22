@@ -128,7 +128,7 @@ func (t *Task) ApplySchedulePatch(p SchedulePatch) {
 	if p.SpecType != "" {
 		t.SpecType = p.SpecType
 	}
-	if p.CronExpr == "" {
+	if p.CronExpr != "" {
 		t.CronExpr = p.CronExpr
 	}
 	if p.DelaySeconds != 0 {
