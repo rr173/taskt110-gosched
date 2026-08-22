@@ -136,3 +136,44 @@ func TestHealthAndStats(t *testing.T) {
 		t.Fatalf("stats=%d %s", resp.StatusCode, body)
 	}
 }
+
+// TestFailedRunExposesErrorThroughHTTP drives a failing task end-to-end through
+// the API and asserts the failure reason survives the execute->persist->read
+// chain into the JSON the client sees. This is the user-facing guarantee:
+// querying run records after a failure must show why, not just that.
+func TestFailedRunExposesErrorThroughHTTP(t *testing.T) {
+	srv, _ := newTestServer(t)
+	resp, body := doJSON(t, srv, "POST", "/api/v1/tasks", map[string]interface{}{
+		"name":      "boom",
+		"kind":      "fail",
+		"spec_type": "once",
+	})
+	if resp.StatusCode != 201 {
+		t.Fatalf("create: %d %s", resp.StatusCode, body)
+	}
+	var created map[string]interface{}
+	_ = json.Unmarshal(body, &created)
+	id := created["id"].(string)
+
+	if resp, _ = doJSON(t, srv, "POST", "/api/v1/tasks/"+id+"/trigger", nil); resp.StatusCode != 200 {
+		t.Fatalf("trigger status=%d", resp.StatusCode)
+	}
+	resp, body = doJSON(t, srv, "GET", "/api/v1/tasks/"+id+"/runs", nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("runs status=%d", resp.StatusCode)
+	}
+	var runs []map[string]interface{}
+	if err := json.Unmarshal(body, &runs); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("expected 1 run, got %d", len(runs))
+	}
+	if runs[0]["status"] != "failed" {
+		t.Fatalf("run status=%v, want failed", runs[0]["status"])
+	}
+	got, _ := runs[0]["error"].(string)
+	if got == "" {
+		t.Fatalf("run error field is empty; failure reason not exposed to client: %v", runs[0])
+	}
+}

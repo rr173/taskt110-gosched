@@ -127,3 +127,50 @@ func TestTriggerNow(t *testing.T) {
 		t.Fatalf("manual run missing: %+v", runs)
 	}
 }
+
+// TestFailedRunPersistsErrorReason guards the execute->persist->read chain for
+// failures: the executor's error text must survive into the stored run so that
+// listing run records shows why it failed, not just that it did.
+func TestFailedRunPersistsErrorReason(t *testing.T) {
+	s, st, _ := newTestScheduler(t)
+	tk := &model.Task{Name: "failer", Kind: model.KindFail, SpecType: model.SpecOnce, Enabled: true}
+	if err := s.ScheduleNew(tk); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Tick(); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+
+	tx, _ := st.BeginTx()
+	runs, err := st.ListRuns(tx, store.RunFilter{TaskID: tk.ID})
+	tx.Rollback()
+	if err != nil {
+		t.Fatalf("ListRuns: %v", err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("expected 1 run, got %d", len(runs))
+	}
+	r := runs[0]
+	if r.Status != model.RunFailed {
+		t.Fatalf("run status=%s, want failed", r.Status)
+	}
+	if r.Error == "" {
+		t.Fatal("run error is empty; failure reason was not persisted")
+	}
+	// The DefaultExecutor's failure message is known, so assert the exact text
+	// travelled the whole chain rather than a placeholder.
+	const wantErr = "simulated failure: kind=fail"
+	if r.Error != wantErr {
+		t.Fatalf("run error=%q, want %q", r.Error, wantErr)
+	}
+	// Read by id too: GetRun must surface the same error (separate read path).
+	tx, _ = st.BeginTx()
+	got, err := st.GetRun(tx, r.ID)
+	tx.Rollback()
+	if err != nil || got == nil {
+		t.Fatalf("GetRun: %v %v", got, err)
+	}
+	if got.Error != wantErr {
+		t.Fatalf("GetRun error=%q, want %q", got.Error, wantErr)
+	}
+}

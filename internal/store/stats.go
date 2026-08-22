@@ -15,7 +15,7 @@ func (s *Store) RecordRunOutcome(tx *sql.Tx, day string, status model.RunStatus)
 	switch status {
 	case model.RunSucceeded:
 		col = "succeeded"
-	case model.RunOrphaned:
+	case model.RunFailed, model.RunOrphaned:
 		col = "failed"
 	case model.RunRunning:
 		col = "running"

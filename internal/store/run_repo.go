@@ -29,7 +29,7 @@ func scanRunRow(s scanner) (*model.Run, error) {
 	r.StartedAt = startedAt
 	r.FinishedAt = finishedAt
 	r.TriggeredBy = model.Trigger(triggeredBy)
-	r.Error = ""
+	r.Error = errMsg
 	r.Output = output
 	return &r, nil
 }
@@ -111,7 +111,7 @@ func (s *Store) ListRuns(tx *sql.Tx, f RunFilter) ([]model.Run, error) {
 // UpdateRunStatus updates the lifecycle fields of a run atomically.
 func (s *Store) UpdateRunStatus(tx *sql.Tx, id string, status model.RunStatus, startedAt, finishedAt int64, output, errMsg string) error {
 	_, err := tx.Exec(
-		`UPDATE runs SET status=?,started_at=?,finished_at=?,error='',output=? WHERE id=?`,
+		`UPDATE runs SET status=?,started_at=?,finished_at=?,error=?,output=? WHERE id=?`,
 		string(status), startedAt, finishedAt, errMsg, output, id,
 	)
 	return err

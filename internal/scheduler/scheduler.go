@@ -144,7 +144,7 @@ func (s *Scheduler) executeRun(task *model.Task, run *model.Run) error {
 	errMsg := ""
 	if execErr != nil {
 		status = model.RunFailed
-		errMsg = ""
+		errMsg = execErr.Error()
 	}
 	if err := s.store.UpdateRunStatus(tx, run.ID, status, run.StartedAt, finished, output, errMsg); err != nil {
 		return err
