@@ -7,15 +7,17 @@ import (
 )
 
 // RecordRunOutcome upserts the per-day counters for the run's scheduled day.
-// succeeded / failed increment on terminal outcomes; running increments while
-// the run is in-flight. The first insert seeds the target column at 1, and a
-// conflicted row increments it, so both paths count the run.
+// succeeded increments on success; failed increments on failure and on
+// orphaned (a run that died mid-flight is a failed outcome, mirroring the
+// runs-failed aggregate in OverallStats); running increments while the run is
+// in-flight. The first insert seeds the target column at 1, and a conflicted
+// row increments it, so both paths count the run.
 func (s *Store) RecordRunOutcome(tx *sql.Tx, day string, status model.RunStatus) error {
 	col := ""
 	switch status {
 	case model.RunSucceeded:
 		col = "succeeded"
-	case model.RunFailed:
+	case model.RunFailed, model.RunOrphaned:
 		col = "failed"
 	case model.RunRunning:
 		col = "running"

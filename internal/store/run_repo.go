@@ -108,10 +108,13 @@ func (s *Store) ListRuns(tx *sql.Tx, f RunFilter) ([]model.Run, error) {
 	return out, rows.Err()
 }
 
-// UpdateRunStatus updates the lifecycle fields of a run atomically.
+// UpdateRunStatus updates the lifecycle fields of a run atomically. It binds
+// every column from its parameter so the error message and output survive the
+// transition (a run marked orphaned/failed keeps its error, instead of being
+// silently blanked).
 func (s *Store) UpdateRunStatus(tx *sql.Tx, id string, status model.RunStatus, startedAt, finishedAt int64, output, errMsg string) error {
 	_, err := tx.Exec(
-		`UPDATE runs SET status=?,started_at=?,finished_at=?,error='',output=? WHERE id=?`,
+		`UPDATE runs SET status=?,started_at=?,finished_at=?,error=?,output=? WHERE id=?`,
 		string(status), startedAt, finishedAt, errMsg, output, id,
 	)
 	return err

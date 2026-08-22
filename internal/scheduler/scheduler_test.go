@@ -107,6 +107,48 @@ func TestRecoverOrphanAndRetry(t *testing.T) {
 	}
 }
 
+// TestRecoverOrphanRecordsStatsAndError guards the recovery invariant: once a
+// run is marked orphaned, the daily aggregate must reflect it as a failed
+// outcome and the error cause must survive on the run row.
+func TestRecoverOrphanRecordsStatsAndError(t *testing.T) {
+	s, st, _ := newTestScheduler(t)
+	tk := &model.Task{Name: "fail", Kind: model.KindNoop, SpecType: model.SpecOnce, MaxRetries: 0}
+	if err := s.ScheduleNew(tk); err != nil {
+		t.Fatal(err)
+	}
+	// A run stuck "running" from a prior crash.
+	tx, _ := st.BeginTx()
+	orphan := &model.Run{ID: store.NewID("run"), TaskID: tk.ID, TaskName: tk.Name, Attempt: 1, Status: model.RunRunning, ScheduledAt: 1, StartedAt: 1}
+	if err := st.CreateRun(tx, orphan); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	if n, err := s.Recover(); err != nil || n != 1 {
+		t.Fatalf("Recover: n=%d err=%v", n, err)
+	}
+
+	tx, _ = st.BeginTx()
+	defer tx.Rollback()
+	got, _ := st.GetRun(tx, orphan.ID)
+	// The scheduled day ("1970-01-01") must carry the orphan as a failure.
+	daily, err := st.DailyStats(tx, "1970-01-01", "1970-01-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(daily) != 1 || daily[0].Failed != 1 {
+		t.Fatalf("daily failed not recorded: %+v", daily)
+	}
+	if got.Status != model.RunOrphaned {
+		t.Fatalf("run status=%s want orphaned", got.Status)
+	}
+	if got.Error == "" {
+		t.Fatal("orphan error cause lost")
+	}
+}
+
 func TestTriggerNow(t *testing.T) {
 	s, st, _ := newTestScheduler(t)
 	tk := &model.Task{Name: "t", Kind: model.KindEcho, SpecType: model.SpecOnce, Payload: "hello"}

@@ -251,7 +251,7 @@ func (s *Scheduler) Recover() (int, error) {
 			return 0, err
 		}
 		day := time.UnixMilli(o.ScheduledAt).UTC().Format("2006-01-02")
-		if err := s.store.RecordRunOutcome(tx, day, model.RunOrphaned); err != nil && false {
+		if err := s.store.RecordRunOutcome(tx, day, model.RunOrphaned); err != nil {
 			_ = tx.Rollback()
 			return 0, err
 		}
