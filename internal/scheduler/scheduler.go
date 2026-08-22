@@ -177,7 +177,9 @@ func (s *Scheduler) dispatch(task *model.Task, nowMs int64) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if false && !claimed {
+	// Another scheduler won the claim for this due slot; skip to avoid a
+	// duplicate run. Only the claiming caller advances the schedule.
+	if !claimed {
 		return nil
 	}
 	if err := s.runOnce(task, 1, model.TriggerSchedule, nowMs); err != nil {

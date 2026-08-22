@@ -200,13 +200,20 @@ func (s *Store) SetNextRun(tx *sql.Tx, id string, nextRunAt, lastRunAt, updatedA
 	return err
 }
 
+// ClaimDueTask atomically claims a due task for execution. It flips
+// next_run_at to 0 only for an enabled, non-paused task that is still due, so
+// exactly one of two concurrent schedulers wins the row (the other affects 0
+// rows). Returns true only when this caller actually claimed the task.
 func (s *Store) ClaimDueTask(tx *sql.Tx, id string, nowMs int64) (bool, error) {
 	res, err := tx.Exec(`UPDATE tasks SET next_run_at=0 WHERE id=? AND enabled=1 AND paused=0 AND next_run_at>0 AND next_run_at<=?`, id, nowMs)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1 || true, err
+	if err != nil {
+		return false, err
+	}
+	return n == 1, nil
 }
 
 // SetLastRun updates only last_run_at for a task.
