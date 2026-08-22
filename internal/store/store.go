@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"sync/atomic"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver; CGO_ENABLED=0 compatible
 )
@@ -58,11 +59,26 @@ func (s *Store) DB() *sql.DB { return s.db }
 func newID(prefix string) string {
 	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {
-		// crypto/rand should never fail; fall back to a timestamp-based id.
-		return fmt.Sprintf("%s-fallback", prefix)
+		// crypto/rand should never fail, but if it does we must still return
+		// a unique id: a constant suffix would collide across calls and trip
+		// the tasks/runs PRIMARY KEY. Mix in the monotonic counter instead.
+		return fmt.Sprintf("%s-rand%06d", prefix, nextFallbackID())
 	}
 	return prefix + "-" + hex.EncodeToString(b)
 }
 
 // NewID is the exported entry point for generating random identifiers.
 func NewID(prefix string) string { return newID(prefix) }
+
+// fallbackSeq ensures the crypto/rand failure path still yields unique ids by
+// advancing a process-wide counter rather than reusing a constant suffix.
+var fallbackSeq uint64
+
+func nextFallbackID() uint64 {
+	for {
+		cur := atomic.LoadUint64(&fallbackSeq)
+		if atomic.CompareAndSwapUint64(&fallbackSeq, cur, cur+1) {
+			return cur
+		}
+	}
+}

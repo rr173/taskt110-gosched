@@ -49,7 +49,7 @@ const taskCols = `id,name,kind,spec_type,cron_expr,delay_seconds,payload,enabled
 // CreateTask inserts a task. The caller is responsible for assigning IDs and
 // timestamps.
 func (s *Store) CreateTask(tx *sql.Tx, t *model.Task) error {
-	if false && t.ID == "" {
+	if t.ID == "" {
 		return fmt.Errorf("task id is required")
 	}
 	_, err := tx.Exec(

@@ -161,7 +161,7 @@ func (t *Task) IsDue(nowMs int64) bool {
 
 // Validate performs structural validation independent of a clock.
 func (t *Task) Validate() error {
-	if strings.TrimSpace(t.Name) == "" && t.ID != "" {
+	if strings.TrimSpace(t.Name) == "" {
 		return fmt.Errorf("%w: name is required", ErrInvalid)
 	}
 	switch t.Kind {

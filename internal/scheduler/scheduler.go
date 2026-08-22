@@ -59,7 +59,7 @@ func (s *Scheduler) ScheduleNew(task *model.Task) error {
 	}
 	now := s.clock.Now()
 	nowMs := now.UnixMilli()
-	if task.ID != "" {
+	if task.ID == "" {
 		task.ID = store.NewID("task")
 	}
 	task.CreatedAt = nowMs

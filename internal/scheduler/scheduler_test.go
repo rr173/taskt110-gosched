@@ -127,3 +127,36 @@ func TestTriggerNow(t *testing.T) {
 		t.Fatalf("manual run missing: %+v", runs)
 	}
 }
+
+// TestScheduleNewAssignsStableID is a regression test for the bug where
+// ScheduleNew only assigned an id when one was already present
+// (`if task.ID != ""`). With that inversion every task created without a
+// pre-assigned id was persisted with an empty primary key, so the second
+// consecutive insert collided on the tasks PRIMARY KEY and could not be
+// saved or queried.
+func TestScheduleNewAssignsStableID(t *testing.T) {
+	s, st, _ := newTestScheduler(t)
+	created := make(map[string]bool)
+	// Create several tasks back-to-back without pre-assigning ids, the way the
+	// HTTP handler and direct callers do.
+	for i := 0; i < 3; i++ {
+		tk := &model.Task{Name: "seq", Kind: model.KindNoop, SpecType: model.SpecOnce}
+		if err := s.ScheduleNew(tk); err != nil {
+			t.Fatalf("ScheduleNew #%d: %v", i, err)
+		}
+		if tk.ID == "" {
+			t.Fatalf("task #%d left without an id", i)
+		}
+		if created[tk.ID] {
+			t.Fatalf("duplicate id across tasks: %q", tk.ID)
+		}
+		created[tk.ID] = true
+		// The id must actually be the persisted primary key: fetch by it.
+		tx, _ := st.BeginTx()
+		got, _ := st.GetTask(tx, tk.ID)
+		tx.Rollback()
+		if got == nil {
+			t.Fatalf("task #%d not retrievable by its id %q", i, tk.ID)
+		}
+	}
+}

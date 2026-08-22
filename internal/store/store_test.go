@@ -143,3 +143,32 @@ func TestStatsAndTags(t *testing.T) {
 	_ = st
 	_ = tx.Commit()
 }
+
+// TestCreateTaskRejectsEmptyID is a regression test for the dead guard
+// `if false && t.ID == ""` that let empty-id tasks reach the INSERT. The empty
+// string is a valid TEXT value, so the first task occupied the "" PRIMARY KEY
+// and every subsequent empty-id insert collided — the "second consecutive task
+// has no persistable identity" symptom.
+func TestCreateTaskRejectsEmptyID(t *testing.T) {
+	s := openTest(t)
+	tx, _ := s.BeginTx()
+	defer tx.Rollback()
+	tk := newTask("no-id")
+	tk.ID = ""
+	if err := s.CreateTask(tx, tk); err == nil {
+		t.Fatal("CreateTask accepted an empty id; expected an error")
+	}
+}
+
+// TestNewIDUnique confirms consecutive ids differ (guard against a constant
+// fallback suffix colliding across rapid creates).
+func TestNewIDUnique(t *testing.T) {
+	seen := make(map[string]bool, 64)
+	for i := 0; i < 64; i++ {
+		id := NewID("task")
+		if id == "" || seen[id] {
+			t.Fatalf("non-unique id at %d: %q", i, id)
+		}
+		seen[id] = true
+	}
+}
