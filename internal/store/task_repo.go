@@ -125,9 +125,13 @@ func (s *Store) ListTasks(tx *sql.Tx, f TaskFilter) ([]model.Task, error) {
 		where = append(where, "enabled=0")
 	}
 	if f.Tag != "" {
-		// tags is a CSV; match as a substring with comma boundaries.
-		where = append(where, "(tags=? OR tags LIKE ? OR tags LIKE ? OR tags LIKE ?)")
-		args = append(args, f.Tag, f.Tag+",%", "%,"+f.Tag+"x", "%,"+f.Tag+",%")
+		// tags is a comma-separated CSV; match the tag exactly at any
+		// position (sole value, prefix, suffix, or middle). The same clause
+		// and bind args are used by BulkPauseByTag so filtering and bulk
+		// mutation always target the same set of tasks.
+		clause, clauseArgs := tagMatchClause(f.Tag)
+		where = append(where, clause)
+		args = append(args, clauseArgs...)
 	}
 	q := `SELECT ` + taskCols + ` FROM tasks`
 	if len(where) > 0 {
@@ -215,12 +219,23 @@ func (s *Store) SetLastRun(tx *sql.Tx, id string, lastRunAt int64) error {
 	return err
 }
 
+// tagMatchClause returns a SQL fragment (without parentheses) and bind args
+// that select tasks whose comma-separated tags column contains the given tag
+// as an exact entry at any position: sole value, prefix, suffix, or middle.
+// Both ListTasks and BulkPauseByTag use it so filtering and bulk mutation
+// resolve to the same set of tasks.
+func tagMatchClause(tag string) (string, []interface{}) {
+	return "tags=? OR tags LIKE ? OR tags LIKE ? OR tags LIKE ?",
+		[]interface{}{tag, tag + ",%", "%," + tag, "%," + tag + ",%"}
+}
+
 // BulkPauseByTag pauses every active task carrying the tag. Returns the number
 // of tasks paused.
 func (s *Store) BulkPauseByTag(tx *sql.Tx, tag string, updatedAt int64) (int64, error) {
+	clause, clauseArgs := tagMatchClause(tag)
 	res, err := tx.Exec(
-		`UPDATE tasks SET paused=1,updated_at=? WHERE enabled=1 AND paused=0 AND (tags=? OR tags LIKE ? OR tags LIKE ? OR tags LIKE ?)`,
-		updatedAt, tag, tag+",%", "%,"+tag+"x", "%,"+tag+",%",
+		`UPDATE tasks SET paused=1,updated_at=? WHERE enabled=1 AND paused=0 AND (`+clause+`)`,
+		append([]interface{}{updatedAt}, clauseArgs...)...,
 	)
 	if err != nil {
 		return 0, err

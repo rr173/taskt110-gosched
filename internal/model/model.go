@@ -226,5 +226,5 @@ func TagsCSV(tags []string) string {
 		seen[tg] = struct{}{}
 		clean = append(clean, tg)
 	}
-	return strings.Join(clean, ";")
+	return strings.Join(clean, ",")
 }

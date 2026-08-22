@@ -93,6 +93,70 @@ func TestListAndFilters(t *testing.T) {
 	}
 }
 
+// TestBulkPauseMatchesFilter locks down the contract that listing by tag and
+// bulk-pausing by that tag resolve to the same set of tasks — including a task
+// that carries the tag alongside other tags. Regression guard for the bug
+// where a multi-tag task was found by the tag filter but skipped by the bulk
+// pause.
+func TestBulkPauseMatchesFilter(t *testing.T) {
+	s := openTest(t)
+	tx, _ := s.BeginTx()
+	// "multi" carries two tags; the bug surfaced on tasks where the tag is
+	// not the sole/first entry.
+	multi := newTask("multi")
+	multi.Tags = []string{"alpha", "beta"}
+	other := newTask("other")
+	other.Tags = []string{"beta"}
+	solo := newTask("solo")
+	solo.Tags = []string{"alpha"}
+	for _, tk := range []*model.Task{multi, other, solo} {
+		if err := s.CreateTask(tx, tk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = tx.Commit()
+
+	// Filtering by "alpha" must find multi and solo.
+	tx, _ = s.BeginTx()
+	defer tx.Rollback()
+	byTag, err := s.ListTasks(tx, TaskFilter{Tag: "alpha"})
+	if err != nil {
+		t.Fatalf("ListTasks alpha: %v", err)
+	}
+	want := map[string]bool{"multi": true, "solo": true}
+	if len(byTag) != len(want) {
+		t.Fatalf("ListTasks alpha len=%d tasks=%+v", len(byTag), byTag)
+	}
+	for _, tk := range byTag {
+		if !want[tk.Name] {
+			t.Fatalf("unexpected task %q in alpha filter", tk.Name)
+		}
+	}
+
+	// Bulk pause by the same tag must pause exactly the same tasks.
+	n, err := s.BulkPauseByTag(tx, "alpha", 1)
+	if err != nil {
+		t.Fatalf("BulkPauseByTag alpha: %v", err)
+	}
+	if int(n) != len(want) {
+		t.Fatalf("BulkPauseByTag alpha paused %d, want %d", n, len(want))
+	}
+	all, err := s.ListTasks(tx, TaskFilter{})
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	for _, tk := range all {
+		paused := tk.Paused
+		if want[tk.Name] {
+			if !paused {
+				t.Fatalf("task %q should be paused after bulk pause by alpha", tk.Name)
+			}
+		} else if paused {
+			t.Fatalf("task %q should not be paused by alpha", tk.Name)
+		}
+	}
+}
+
 func TestRunLifecycleAndRetry(t *testing.T) {
 	s := openTest(t)
 	tx, _ := s.BeginTx()
